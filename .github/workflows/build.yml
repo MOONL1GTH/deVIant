@@ -1,0 +1,93 @@
+name: Build DeVIant
+
+# Se puede lanzar manualmente desde la pestaña Actions, o automáticamente en push/PR
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
+
+jobs:
+  build:
+    # Windows es obligatorio (D3D12, MSVC, AVX2)
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+      # 1. Traer el código del fork
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # No necesitamos submodules ni historial profundo
+          fetch-depth: 1
+
+      # 2. Instalar Rust estable (respeta rust-toolchain.toml si existe)
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      # 3. Cachear Cargo para acelerar builds posteriores
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      # 4. Verificar que las herramientas están disponibles
+      - name: Show toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+          cl.exe 2>&1 | Select-String "Version" || true
+          echo "Windows SDK disponible vía runner"
+
+      # 5. Build release (runtime principal)
+      - name: Build release - victory runtime
+        run: cargo build --release --locked -p victory
+
+      # 6. Build release del launcher (si el crate existe; no falla si no)
+      - name: Build release - deviant launcher
+        continue-on-error: true
+        run: cargo build --release --locked -p deviant-launcher
+
+      # 7. Build de diagnóstico (mismo perfil usado para los benchmarks en GTX 1070)
+      - name: Build diagnostics - victory runtime
+        continue-on-error: true
+        run: cargo build --locked --profile diag -p victory --features diagnostics
+
+      # 8. Subir el runtime release como artefacto descargable
+      - name: Upload victory.exe (release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: deVIant-victory-release
+          path: target/release/victory.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      # 9. Subir el launcher release (si se construyó)
+      - name: Upload deviant-launcher.exe (release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: deVIant-launcher-release
+          path: target/release/deviant-launcher.exe
+          if-no-files-found: warn
+          retention-days: 30
+
+      # 10. Subir el build de diagnóstico (útil para depurar)
+      - name: Upload victory.exe (diagnostics)
+        uses: actions/upload-artifact@v4
+        with:
+          name: deVIant-victory-diag
+          path: target/diag/victory.exe
+          if-no-files-found: warn
+          retention-days: 30
