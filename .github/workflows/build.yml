@@ -1,6 +1,5 @@
 name: Build DeVIant
 
-# Se puede lanzar manualmente desde la pestaña Actions, o automáticamente en push/PR
 on:
   workflow_dispatch:
   push:
@@ -10,26 +9,21 @@ on:
 
 jobs:
   build:
-    # Windows es obligatorio (D3D12, MSVC, AVX2)
     runs-on: windows-latest
     timeout-minutes: 120
 
     steps:
-      # 1. Traer el código del fork
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          # No necesitamos submodules ni historial profundo
           fetch-depth: 1
 
-      # 2. Instalar Rust estable (respeta rust-toolchain.toml si existe)
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           components: rustfmt, clippy
 
-      # 3. Cachear Cargo para acelerar builds posteriores
       - name: Cache Cargo
         uses: actions/cache@v4
         with:
@@ -43,29 +37,36 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      # 4. Verificar que las herramientas están disponibles
+      # Paso informativo corregido: sin cl.exe, sin || true
       - name: Show toolchain versions
+        shell: pwsh
         run: |
+          Write-Host "--- rustc (respeta rust-toolchain.toml) ---"
           rustc --version
+          Write-Host "--- cargo ---"
           cargo --version
-          cl.exe 2>&1 | Select-String "Version" || true
-          echo "Windows SDK disponible vía runner"
+          Write-Host "--- rustup toolchain activo ---"
+          rustup show active-toolchain
+          Write-Host "--- vswhere (linker MSVC) ---"
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            & $vswhere -latest -products * -property installationPath
+            Write-Host "vswhere OK: el linker MSVC será localizado por el crate cc"
+          } else {
+            Write-Warning "vswhere no encontrado; revisa Visual Studio Build Tools"
+          }
 
-      # 5. Build release (runtime principal)
       - name: Build release - victory runtime
         run: cargo build --release --locked -p victory
 
-      # 6. Build release del launcher (si el crate existe; no falla si no)
       - name: Build release - deviant launcher
         continue-on-error: true
         run: cargo build --release --locked -p deviant-launcher
 
-      # 7. Build de diagnóstico (mismo perfil usado para los benchmarks en GTX 1070)
       - name: Build diagnostics - victory runtime
         continue-on-error: true
         run: cargo build --locked --profile diag -p victory --features diagnostics
 
-      # 8. Subir el runtime release como artefacto descargable
       - name: Upload victory.exe (release)
         uses: actions/upload-artifact@v4
         with:
@@ -74,7 +75,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # 9. Subir el launcher release (si se construyó)
       - name: Upload deviant-launcher.exe (release)
         uses: actions/upload-artifact@v4
         with:
@@ -83,7 +83,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      # 10. Subir el build de diagnóstico (útil para depurar)
       - name: Upload victory.exe (diagnostics)
         uses: actions/upload-artifact@v4
         with:
